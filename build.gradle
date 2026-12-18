@@ -1,0 +1,214 @@
+buildscript {
+	repositories {
+		gradlePluginPortal()
+		mavenCentral()
+	}
+	configurations.classpath {
+		// Pin patched transitives (GHSA-r4gv-qr8j-p3pg and GHSA-xxph-c9ww-hj94).
+		resolutionStrategy.force(
+			'com.github.jknack:handlebars:4.6.1',
+			'com.google.guava:guava:33.8.0-jre'
+		)
+	}
+	dependencies {
+		classpath 'org.openapitools:openapi-generator-gradle-plugin:7.28.0'
+	}
+}
+
+plugins {
+	id 'java'
+	id 'jacoco'
+	id 'org.springframework.boot' version '4.2.1'
+	id 'io.spring.dependency-management' version '1.1.7'
+	id 'com.diffplug.spotless' version '8.12.0'
+}
+
+apply plugin: 'org.openapi.generator'
+
+group = 'rojatech'
+version = '0.0.1-SNAPSHOT'
+
+configurations {
+	openApiDiff
+}
+
+configurations.openApiDiff {
+	// Override vulnerable test-tool transitives reported by OSV.
+	resolutionStrategy.force(
+		'com.google.guava:guava:33.8.0-jre',
+		'org.mozilla:rhino:1.7.15.1',
+		'org.apache.commons:commons-configuration2:2.15.0'
+	)
+}
+
+java {
+	toolchain {
+		languageVersion = JavaLanguageVersion.of(25)
+	}
+}
+
+jacoco {
+	toolVersion = '0.8.16'
+}
+
+openApiGenerate {
+	generatorName = 'spring'
+	inputSpec = "$rootDir/src/main/resources/openapi/customer-api-v1.yaml"
+	outputDir = layout.buildDirectory.dir('generated/openapi').get().asFile.path
+	apiPackage = 'rojatech.simpleapp.api.generated'
+	modelPackage = 'rojatech.simpleapp.api.generated.model'
+	invokerPackage = 'rojatech.simpleapp.api.generated'
+	globalProperties = [
+		apis: 'Customers',
+		models: 'Customer,CreateCustomerRequest,CsrfTokenResponse,Problem',
+		supportingFiles: 'false',
+		apiDocs: 'false',
+		modelDocs: 'false',
+		apiTests: 'false',
+		modelTests: 'false'
+	]
+	configOptions = [
+		interfaceOnly: 'true',
+		useSpringBoot4: 'true',
+		useJackson3: 'true',
+		useJspecify: 'true',
+		useTags: 'true',
+		useResponseEntity: 'true',
+		useBeanValidation: 'true',
+		performBeanValidation: 'true',
+		skipDefaultInterface: 'true',
+		annotationLibrary: 'none',
+		documentationProvider: 'none',
+		hideGenerationTimestamp: 'true',
+		generateJsonIncludeAnnotations: 'false',
+		generateJsonSetterNullsAnnotations: 'false'
+	]
+}
+
+openApiValidate {
+	inputSpec = "$rootDir/src/main/resources/openapi/customer-api-v1.yaml"
+}
+
+sourceSets {
+	main {
+		java {
+			srcDir layout.buildDirectory.dir('generated/openapi/src/main/java')
+		}
+	}
+	openApiCompatibility {
+		java.srcDir 'src/openApiCompatibility/java'
+		compileClasspath = configurations.openApiDiff
+		runtimeClasspath = output + configurations.openApiDiff
+	}
+}
+
+tasks.named('compileJava') {
+	dependsOn tasks.named('openApiGenerate')
+}
+
+tasks.register('prepareDockerImageJar', Copy) {
+	dependsOn tasks.named('bootJar')
+	from(tasks.named('bootJar').flatMap { it.archiveFile })
+	into(layout.buildDirectory.dir('docker'))
+	rename { 'app.jar' }
+}
+
+tasks.register('verifyOpenApiCompatibility', JavaExec) {
+	group = 'verification'
+	dependsOn tasks.named('openApiCompatibilityClasses')
+	classpath = sourceSets.openApiCompatibility.runtimeClasspath
+	mainClass = 'rojatech.simpleapp.contract.OpenApiCompatibilityCheck'
+	args(
+		"$rootDir/src/test/resources/contracts/customer-api-v1-baseline.yaml",
+		"$rootDir/src/main/resources/openapi/customer-api-v1.yaml"
+	)
+}
+
+tasks.named('check') {
+	dependsOn tasks.named('openApiValidate')
+	dependsOn tasks.named('verifyOpenApiCompatibility')
+}
+
+repositories {
+	mavenCentral()
+}
+
+dependencies {
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	implementation 'org.springframework.boot:spring-boot-starter-security'
+	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+	implementation 'org.springframework.boot:spring-boot-starter-validation'
+	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.3.0'
+	developmentOnly 'org.springframework.boot:spring-boot-devtools'
+	openApiDiff 'org.openapitools.openapidiff:openapi-diff-core:2.1.7'
+	testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'
+	testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
+	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+	testImplementation platform('io.cucumber:cucumber-bom:8.1.0')
+	testImplementation 'io.cucumber:cucumber-java'
+	testImplementation 'io.cucumber:cucumber-junit-platform-engine'
+	testImplementation 'io.cucumber:cucumber-spring'
+	testImplementation 'org.junit.platform:junit-platform-suite'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+spotless {
+	java {
+		target 'src/**/*.java'
+		googleJavaFormat()
+		removeUnusedImports()
+		importOrder('java', 'javax', 'jakarta', 'org', 'com', '', '\\#')
+		trimTrailingWhitespace()
+		endWithNewline()
+	}
+}
+
+tasks.named('test', Test) {
+	useJUnitPlatform()
+	exclude 'rojatech/simpleapp/acceptance/CucumberAcceptanceTest.class'
+	dependsOn tasks.named('verifyOpenApiCompatibility')
+}
+
+tasks.register('cucumberTest', Test) {
+	group = 'verification'
+	description = 'Runs the Cucumber acceptance scenarios.'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform()
+	filter {
+		includeTestsMatching 'rojatech.simpleapp.acceptance.CucumberAcceptanceTest'
+	}
+	dependsOn tasks.named('testClasses')
+	dependsOn tasks.named('verifyOpenApiCompatibility')
+}
+
+def testTasks = tasks.withType(Test)
+def testCoverageData = files()
+testTasks.configureEach {
+	def jacocoExtension = extensions.getByType(JacocoTaskExtension)
+	testCoverageData.from(provider { jacocoExtension.destinationFile })
+}
+
+tasks.register('codeCoverageReport', JacocoReport) {
+	group = 'verification'
+	description = 'Generates aggregate coverage for JUnit and Cucumber tests.'
+	dependsOn testTasks
+	executionData testCoverageData
+	sourceSets sourceSets.main
+	classDirectories.setFrom(
+		sourceSets.main.output.asFileTree.matching {
+			exclude 'rojatech/simpleapp/api/generated/**'
+		}
+	)
+	reports {
+		html.required = true
+		xml.required = true
+		csv.required = false
+		html.outputLocation = layout.buildDirectory.dir('reports/jacoco/aggregate/html')
+		xml.outputLocation = layout.buildDirectory.file('reports/jacoco/aggregate/jacoco.xml')
+	}
+}
+
+tasks.named('check') {
+	dependsOn tasks.named('cucumberTest')
+}

@@ -1,0 +1,41 @@
+{
+  "family": "simpleapp-staging",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "RENDERED_BY_CI",
+  "containerDefinitions": [
+    {
+      "name": "simpleapp",
+      "image": "RENDERED_BY_CI",
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 8080,
+          "protocol": "tcp"
+        }
+      ],
+      "secrets": [
+        {
+          "name": "APP_SECURITY_USER_USERNAME",
+          "valueFrom": "RENDERED_BY_CI"
+        },
+        {
+          "name": "APP_SECURITY_USER_PASSWORD",
+          "valueFrom": "RENDERED_BY_CI"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "RENDERED_BY_CI",
+          "awslogs-region": "RENDERED_BY_CI",
+          "awslogs-stream-prefix": "simpleapp"
+        }
+      }
+    }
+  ]
+}
